@@ -10,6 +10,7 @@
   #pen { position: fixed; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: red; pointer-events: none; }
   #measure { position: fixed; top: 44px; right: 12px; }
   #hint { position: fixed; top: 12px; left: 0; right: 0; text-align: center; font: 28px sans-serif; pointer-events: none; }
+  #cleanup { position: fixed; top: 76px; right: 12px; font: 13px sans-serif; }
 </style>
 </head>
 <body>
@@ -17,6 +18,7 @@
 <div id="hint"></div>
 <div id="pen"></div>
 <button id="measure">Measure stretch</button>
+<label id="cleanup">Clean up <input id="amount" type="range" min="0" max="10" value="4"></label>
 <canvas id="page"></canvas>
 
 <script>
@@ -25,6 +27,7 @@ const position = document.getElementById("position");
 const hint = document.getElementById("hint");
 const pen = document.getElementById("pen");
 const measure = document.getElementById("measure");
+const amount = document.getElementById("amount");
 const ink = page.getContext("2d");
 
 let penDown = false;
@@ -34,7 +37,9 @@ let lastY = 0;
 // how many times wider the tablet makes everything. 1 = no stretch
 let stretch = 1;
 let measuring = false;
-let trace = [];
+
+let stroke = [];  // the points of the line being drawn now
+let strokes = []; // every finished line, exactly as the pen drew it
 let showingResult = false;
 
 // fill the window, and keep lines sharp on high-res screens
@@ -52,6 +57,7 @@ function fitWindow() {
 }
 
 function startMeasuring() {
+  strokes = [];
   fitWindow();
   showingResult = false;
   stretch = 1;
@@ -64,9 +70,9 @@ measure.addEventListener("click", startMeasuring);
 // how many times the pen went around a point. a full circle is 1
 function turnsAround(x, y) {
   let total = 0;
-  for (let i = 1; i < trace.length; i++) {
-    const before = Math.atan2(trace[i - 1].y - y, trace[i - 1].x - x);
-    const after = Math.atan2(trace[i].y - y, trace[i].x - x);
+  for (let i = 1; i < stroke.length; i++) {
+    const before = Math.atan2(stroke[i - 1].y - y, stroke[i - 1].x - x);
+    const after = Math.atan2(stroke[i].y - y, stroke[i].x - x);
     let step = after - before;
     // going past the left side jumps from 180 to -180 degrees
     if (step > Math.PI) step -= 2 * Math.PI;
@@ -79,8 +85,8 @@ function turnsAround(x, y) {
 // a traced circle should be as wide as it is tall.
 // if it comes out 3 times wider, the stretch is 3
 function finishMeasuring() {
-  const xs = trace.map((p) => p.x);
-  const ys = trace.map((p) => p.y);
+  const xs = stroke.map((p) => p.x);
+  const ys = stroke.map((p) => p.y);
   const width = Math.max(...xs) - Math.min(...xs);
   const height = Math.max(...ys) - Math.min(...ys);
   const middleX = Math.min(...xs) + width / 2;
@@ -102,9 +108,7 @@ function finishMeasuring() {
 // draw the traced circle again without the stretch, to see if it worked
 function showResult() {
   fitWindow();
-  ink.beginPath();
-  for (const p of trace) ink.lineTo(p.x / stretch, p.y);
-  ink.stroke();
+  drawLine(stroke.map((p) => ({ x: p.x / stretch, y: p.y })));
   hint.textContent = "Does this look round? If yes, start writing. If not, measure again";
   showingResult = true;
 }
@@ -122,7 +126,7 @@ page.addEventListener("pointerdown", (e) => {
   penDown = true;
   lastX = e.clientX / stretch;
   lastY = e.clientY;
-  trace = [{ x: lastX, y: lastY }];
+  stroke = [{ x: lastX, y: lastY }];
   page.setPointerCapture(e.pointerId);
 });
 
@@ -145,17 +149,83 @@ page.addEventListener("pointermove", (e) => {
     ink.stroke();
     lastX = x;
     lastY = y;
-    if (measuring) trace.push({ x: lastX, y: lastY });
+    stroke.push({ x: lastX, y: lastY });
   }
 });
 
-page.addEventListener("pointerup", () => {
+function penLifted() {
+  if (!penDown) return;
   penDown = false;
-  if (measuring) finishMeasuring();
-});
-page.addEventListener("pointercancel", () => { penDown = false; });
+  if (measuring) {
+    finishMeasuring();
+  } else {
+    strokes.push(stroke);
+    redraw();
+  }
+}
+page.addEventListener("pointerup", penLifted);
+page.addEventListener("pointercancel", penLifted);
 
-window.addEventListener("resize", fitWindow);
+function drawLine(points) {
+  ink.beginPath();
+  for (const p of points) ink.lineTo(p.x, p.y);
+  ink.stroke();
+}
+
+// take out small wobbles by moving each point toward its neighbours.
+// returns new points, the originals stay as they were
+function smooth(points, times) {
+  for (let i = 0; i < times; i++) {
+    points = points.map((p, n) => {
+      const before = points[n - 1];
+      const after = points[n + 1];
+      if (!before || !after) return p; // keep both ends in place
+      return {
+        x: (before.x + 2 * p.x + after.x) / 4,
+        y: (before.y + 2 * p.y + after.y) / 4,
+      };
+    });
+  }
+  return points;
+}
+
+// if a line is already nearly straight, pull it part of the way to straight.
+// pull 0 does nothing, 1 makes it perfectly straight
+function straighten(points, pull) {
+  const start = points[0];
+  const end = points[points.length - 1];
+  const dx = end.x - start.x;
+  const dy = end.y - start.y;
+  const length = Math.hypot(dx, dy);
+  if (length < 30) return points;
+
+  // for each point, the closest spot on a straight line from start to end
+  const straight = points.map((p) => {
+    const along = ((p.x - start.x) * dx + (p.y - start.y) * dy) / (length * length);
+    return { x: start.x + along * dx, y: start.y + along * dy };
+  });
+
+  // a real curve, like an s or an o, is left alone
+  const farthest = Math.max(...points.map((p, n) => Math.hypot(p.x - straight[n].x, p.y - straight[n].y)));
+  if (farthest > length * 0.08) return points;
+
+  return points.map((p, n) => ({
+    x: p.x + (straight[n].x - p.x) * pull,
+    y: p.y + (straight[n].y - p.y) * pull,
+  }));
+}
+
+function redraw() {
+  ink.clearRect(0, 0, window.innerWidth, window.innerHeight);
+  const cleanup = Number(amount.value); // 0 is off
+  for (const s of strokes) drawLine(straighten(smooth(s, cleanup), cleanup / 10));
+}
+amount.addEventListener("input", redraw);
+
+window.addEventListener("resize", () => {
+  fitWindow();
+  redraw();
+});
 fitWindow();
 
 // use the last measurement. it has to be redone if the screens change
