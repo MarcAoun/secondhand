@@ -5,22 +5,37 @@
 <title>SecondHand recorder</title>
 <style>
   body { margin: 0; overflow: hidden; }
-  canvas { display: block; touch-action: none; cursor: crosshair; }
-  #position { position: fixed; top: 12px; left: 12px; font: 18px monospace; pointer-events: none; }
+  canvas { display: block; touch-action: none; cursor: none; }
+  #position { position: fixed; top: 12px; right: 12px; font: 18px monospace; pointer-events: none; }
+  #pen { position: fixed; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: red; pointer-events: none; }
+  #measure { position: fixed; top: 44px; right: 12px; }
+  #hint { position: fixed; top: 12px; left: 0; right: 0; text-align: center; font: 28px sans-serif; pointer-events: none; }
 </style>
 </head>
 <body>
 <div id="position">x 0  y 0</div>
+<div id="hint"></div>
+<div id="pen"></div>
+<button id="measure">Measure stretch</button>
 <canvas id="page"></canvas>
 
 <script>
 const page = document.getElementById("page");
 const position = document.getElementById("position");
+const hint = document.getElementById("hint");
+const pen = document.getElementById("pen");
+const measure = document.getElementById("measure");
 const ink = page.getContext("2d");
 
 let penDown = false;
 let lastX = 0;
 let lastY = 0;
+
+// how many times wider the tablet makes everything. 1 = no stretch
+let stretch = 1;
+let measuring = false;
+let trace = [];
+let showingResult = false;
 
 // fill the window, and keep lines sharp on high-res screens
 // (changing the size also wipes the page)
@@ -36,34 +51,121 @@ function fitWindow() {
   ink.lineCap = "round";
 }
 
+function startMeasuring() {
+  fitWindow();
+  showingResult = false;
+  stretch = 1;
+  measuring = true;
+  measure.textContent = "Measure stretch";
+  hint.textContent = "First, trace around a coin or a cup without lifting the pen";
+}
+measure.addEventListener("click", startMeasuring);
+
+// how many times the pen went around a point. a full circle is 1
+function turnsAround(x, y) {
+  let total = 0;
+  for (let i = 1; i < trace.length; i++) {
+    const before = Math.atan2(trace[i - 1].y - y, trace[i - 1].x - x);
+    const after = Math.atan2(trace[i].y - y, trace[i].x - x);
+    let step = after - before;
+    // going past the left side jumps from 180 to -180 degrees
+    if (step > Math.PI) step -= 2 * Math.PI;
+    if (step < -Math.PI) step += 2 * Math.PI;
+    total += step;
+  }
+  return Math.abs(total) / (2 * Math.PI);
+}
+
+// a traced circle should be as wide as it is tall.
+// if it comes out 3 times wider, the stretch is 3
+function finishMeasuring() {
+  const xs = trace.map((p) => p.x);
+  const ys = trace.map((p) => p.y);
+  const width = Math.max(...xs) - Math.min(...xs);
+  const height = Math.max(...ys) - Math.min(...ys);
+  const middleX = Math.min(...xs) + width / 2;
+  const middleY = Math.min(...ys) + height / 2;
+
+  if (height < 80 || turnsAround(middleX, middleY) < 0.9) {
+    fitWindow();
+    hint.textContent = "That wasn't a full circle. Trace all the way around in one go";
+    return;
+  }
+
+  stretch = width / height;
+  measuring = false;
+  localStorage.setItem("stretch", stretch);
+  showStretch();
+  showResult();
+}
+
+// draw the traced circle again without the stretch, to see if it worked
+function showResult() {
+  fitWindow();
+  ink.beginPath();
+  for (const p of trace) ink.lineTo(p.x / stretch, p.y);
+  ink.stroke();
+  hint.textContent = "Does this look round? If yes, start writing. If not, measure again";
+  showingResult = true;
+}
+
+function showStretch() {
+  measure.textContent = "Stretch " + stretch.toFixed(2) + " (measure again)";
+}
+
 page.addEventListener("pointerdown", (e) => {
+  if (showingResult) {
+    showingResult = false;
+    hint.textContent = "";
+    fitWindow();
+  }
   penDown = true;
-  lastX = e.clientX;
+  lastX = e.clientX / stretch;
   lastY = e.clientY;
+  trace = [{ x: lastX, y: lastY }];
   page.setPointerCapture(e.pointerId);
 });
 
 page.addEventListener("pointermove", (e) => {
-  position.textContent = "x " + Math.round(e.clientX) + "  y " + Math.round(e.clientY);
+  position.textContent = "x " + Math.round(e.clientX / stretch) + "  y " + Math.round(e.clientY);
+
+  // the normal cursor is still stretched, so show a dot where the ink goes
+  pen.style.left = e.clientX / stretch + "px";
+  pen.style.top = e.clientY + "px";
   if (!penDown) return;
 
   // the pen moves faster than the screen refreshes, so one event
   // can hold several points. draw all of them, not just the newest
   for (const point of e.getCoalescedEvents()) {
+    const x = point.clientX / stretch;
+    const y = point.clientY;
     ink.beginPath();
     ink.moveTo(lastX, lastY);
-    ink.lineTo(point.clientX, point.clientY);
+    ink.lineTo(x, y);
     ink.stroke();
-    lastX = point.clientX;
-    lastY = point.clientY;
+    lastX = x;
+    lastY = y;
+    if (measuring) trace.push({ x: lastX, y: lastY });
   }
 });
 
-page.addEventListener("pointerup", () => { penDown = false; });
+page.addEventListener("pointerup", () => {
+  penDown = false;
+  if (measuring) finishMeasuring();
+});
 page.addEventListener("pointercancel", () => { penDown = false; });
 
 window.addEventListener("resize", fitWindow);
 fitWindow();
+
+// use the last measurement. it has to be redone if the screens change
+const saved = Number(localStorage.getItem("stretch"));
+if (saved > 0) {
+  stretch = saved;
+  showStretch();
+} else {
+  startMeasuring();
+}
 </script>
 </body>
 </html>
