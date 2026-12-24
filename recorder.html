@@ -1,0 +1,69 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>SecondHand recorder</title>
+<style>
+  body { margin: 0; overflow: hidden; }
+  canvas { display: block; touch-action: none; cursor: crosshair; }
+  #position { position: fixed; top: 12px; left: 12px; font: 18px monospace; pointer-events: none; }
+</style>
+</head>
+<body>
+<div id="position">x 0  y 0</div>
+<canvas id="page"></canvas>
+
+<script>
+const page = document.getElementById("page");
+const position = document.getElementById("position");
+const ink = page.getContext("2d");
+
+let penDown = false;
+let lastX = 0;
+let lastY = 0;
+
+// fill the window, and keep lines sharp on high-res screens
+// (changing the size also wipes the page)
+function fitWindow() {
+  const scale = window.devicePixelRatio;
+  page.width = window.innerWidth * scale;
+  page.height = window.innerHeight * scale;
+  page.style.width = window.innerWidth + "px";
+  page.style.height = window.innerHeight + "px";
+  ink.scale(scale, scale);
+  ink.lineWidth = 2;
+  ink.strokeStyle = "black";
+  ink.lineCap = "round";
+}
+
+page.addEventListener("pointerdown", (e) => {
+  penDown = true;
+  lastX = e.clientX;
+  lastY = e.clientY;
+  page.setPointerCapture(e.pointerId);
+});
+
+page.addEventListener("pointermove", (e) => {
+  position.textContent = "x " + Math.round(e.clientX) + "  y " + Math.round(e.clientY);
+  if (!penDown) return;
+
+  // the pen moves faster than the screen refreshes, so one event
+  // can hold several points. draw all of them, not just the newest
+  for (const point of e.getCoalescedEvents()) {
+    ink.beginPath();
+    ink.moveTo(lastX, lastY);
+    ink.lineTo(point.clientX, point.clientY);
+    ink.stroke();
+    lastX = point.clientX;
+    lastY = point.clientY;
+  }
+});
+
+page.addEventListener("pointerup", () => { penDown = false; });
+page.addEventListener("pointercancel", () => { penDown = false; });
+
+window.addEventListener("resize", fitWindow);
+fitWindow();
+</script>
+</body>
+</html>
