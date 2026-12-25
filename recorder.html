@@ -11,6 +11,7 @@
   #measure { position: fixed; top: 44px; right: 12px; }
   #hint { position: fixed; top: 12px; left: 0; right: 0; text-align: center; font: 28px sans-serif; pointer-events: none; }
   #cleanup { position: fixed; top: 76px; right: 12px; font: 13px sans-serif; }
+  #save { position: fixed; top: 108px; right: 12px; }
 </style>
 </head>
 <body>
@@ -19,6 +20,7 @@
 <div id="pen"></div>
 <button id="measure">Measure stretch</button>
 <label id="cleanup">Clean up <input id="amount" type="range" min="0" max="10" value="4"></label>
+<button id="save">Save my strokes</button>
 <canvas id="page"></canvas>
 
 <script>
@@ -28,6 +30,7 @@ const hint = document.getElementById("hint");
 const pen = document.getElementById("pen");
 const measure = document.getElementById("measure");
 const amount = document.getElementById("amount");
+const save = document.getElementById("save");
 const ink = page.getContext("2d");
 
 let penDown = false;
@@ -40,6 +43,7 @@ let measuring = false;
 
 let stroke = [];  // the points of the line being drawn now
 let strokes = []; // every finished line, exactly as the pen drew it
+// each point has x, y and t, the time in milliseconds
 let showingResult = false;
 
 // fill the window, and keep lines sharp on high-res screens
@@ -118,15 +122,15 @@ function showStretch() {
 }
 
 page.addEventListener("pointerdown", (e) => {
+  if (!measuring) hint.textContent = "";
   if (showingResult) {
     showingResult = false;
-    hint.textContent = "";
     fitWindow();
   }
   penDown = true;
   lastX = e.clientX / stretch;
   lastY = e.clientY;
-  stroke = [{ x: lastX, y: lastY }];
+  stroke = [{ x: lastX, y: lastY, t: e.timeStamp }];
   page.setPointerCapture(e.pointerId);
 });
 
@@ -149,7 +153,7 @@ page.addEventListener("pointermove", (e) => {
     ink.stroke();
     lastX = x;
     lastY = y;
-    stroke.push({ x: lastX, y: lastY });
+    stroke.push({ x: lastX, y: lastY, t: point.timeStamp });
   }
 });
 
@@ -168,6 +172,7 @@ page.addEventListener("pointercancel", penLifted);
 
 function drawLine(points) {
   ink.beginPath();
+  ink.moveTo(points[0].x - 0.01, points[0].y); // so a single tap still makes a dot
   for (const p of points) ink.lineTo(p.x, p.y);
   ink.stroke();
 }
@@ -221,6 +226,45 @@ function redraw() {
   for (const s of strokes) drawLine(straighten(smooth(s, cleanup), cleanup / 10));
 }
 amount.addEventListener("input", redraw);
+
+// one list per line, so where a list ends is where the pen lifted.
+// these are the original points, the clean up slider doesn't change them
+function strokesAsText() {
+  const begin = strokes[0][0].t;
+  const lines = strokes.map((s) => s.map((p) => ({
+    x: Number(p.x.toFixed(2)),
+    y: Number(p.y.toFixed(2)),
+    t: Math.round(p.t - begin),
+  })));
+  return JSON.stringify({ stretch, strokes: lines });
+}
+
+save.addEventListener("click", async () => {
+  if (measuring) return;
+  if (strokes.length === 0) {
+    hint.textContent = "Write something first";
+    return;
+  }
+
+  // the date and time, like handwriting-2026-12-25-14-30-05.json
+  const now = new Date().toLocaleString("sv").replace(/\D/g, "-");
+  const name = "handwriting-" + now + ".json";
+  try {
+    // the id makes the browser open the same folder as last time
+    const file = await window.showSaveFilePicker({ suggestedName: name, id: "strokes", startIn: "desktop" });
+    const writer = await file.createWritable();
+    await writer.write(strokesAsText());
+    await writer.close();
+  } catch (error) {
+    // the writing stays on the page, so nothing is lost
+    hint.textContent = error.name === "AbortError" ? "Not saved" : "Couldn't save: " + error.message;
+    return;
+  }
+
+  hint.textContent = "Saved " + strokes.length + " lines";
+  strokes = [];
+  redraw();
+});
 
 window.addEventListener("resize", () => {
   fitWindow();
