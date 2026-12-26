@@ -4,7 +4,7 @@ The goal is an AI that learns one person's handwriting (mine) and can write new 
 
 Right now there's only the start of the recorder, the page I'll use to collect my handwriting from a drawing tablet. Open `recorder.html` in a browser and write. Refresh to clear.
 
-I'm moving the recorder to Python. So far `recorder.py` only draws and shows x and y, so `recorder.html` is still the one to use. To try the Python one:
+I'm moving the recorder to Python. So far `recorder.py` draws and corrects the stretch, but it can't clean up or save yet, so `recorder.html` is still the one to use for that. To try the Python one:
 
     pip install -r requirements.txt
     python recorder.py
